@@ -16,6 +16,9 @@ sourceSets {
         java {
             srcDirs = ['src/game']
         }
+        resources {
+            srcDirs = ['src/resources']
+        }
     }
     test {
         java {

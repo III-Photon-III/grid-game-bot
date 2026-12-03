@@ -1,5 +1,8 @@
 package vk;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -53,13 +56,14 @@ public final class VkUpdates {
             JsonNode text = object.path(4);
             return text.isMissingNode() || text.isNull() ? null : text.asText(null);
         }
-        JsonNode message = object.path("message");
-        if (message.isObject()) {
+        VkObject parsed = parseObject(object);
+        if (parsed == null) {
+            return null;
+        }
+        if (parsed.message() != null) {
             // При нажатии inline-кнопки VK присылает payload вместо обычного текста.
             // Сначала проверяем payload, иначе вернётся метка кнопки (например, "⬆️ ВВЕРХ").
-            String payload = readPayload(message);
-            String text = message.path("text").asText(null);
-
+            String payload = readPayload(parsed.message().payload());
             if (payload != null && !payload.isEmpty()) {
                 String cmd = extractCmd(payload);
                 if (cmd != null && !cmd.isEmpty()) {
@@ -67,17 +71,15 @@ public final class VkUpdates {
                 }
             }
 
-            // Если в text пришёл JSON вида {"cmd":"w"} — парсим его напрямую.
-            if (text != null && !text.isEmpty() && text.startsWith("{\"cmd\":\"")) {
+            String text = parsed.message().text();
+            if (text != null && text.startsWith("{\"cmd\":\"")) {
                 return extractCmd(text);
             }
-
             if (text != null && !text.isEmpty()) {
                 return text;
             }
-            return object.path("text").asText(null);
         }
-        return object.path("text").asText(null);
+        return parsed.text();
     }
 
     /**
@@ -92,14 +94,14 @@ public final class VkUpdates {
             // Legacy layout: [code, peer_id, event_id, ts, text, attachments].
             return object.path(1).asLong(0);
         }
-        JsonNode message = object.path("message");
-        if (message.isObject()) {
-            long peerId = message.path("peer_id").asLong(0);
-            if (peerId != 0) {
-                return peerId;
-            }
+        VkObject parsed = parseObject(object);
+        if (parsed == null) {
+            return 0;
         }
-        return object.path("peer_id").asLong(0);
+        if (parsed.message() != null && parsed.message().peerId() != 0) {
+            return parsed.message().peerId();
+        }
+        return parsed.peerId();
     }
 
     /**
@@ -110,14 +112,14 @@ public final class VkUpdates {
         if (object == null) {
             return 0;
         }
-        JsonNode message = object.path("message");
-        if (message.isObject()) {
-            long fromId = message.path("from_id").asLong(0);
-            if (fromId != 0) {
-                return fromId;
-            }
+        VkObject parsed = parseObject(object);
+        if (parsed == null) {
+            return 0;
         }
-        return object.path("from_id").asLong(0);
+        if (parsed.message() != null && parsed.message().fromId() != 0) {
+            return parsed.message().fromId();
+        }
+        return parsed.fromId();
     }
 
     /**
@@ -132,37 +134,55 @@ public final class VkUpdates {
         String trimmed = payload.trim();
         if (trimmed.startsWith("{")) {
             try {
-                JsonNode node = MAPPER.readTree(trimmed);
-                JsonNode cmdNode = node.get("cmd");
-                if (cmdNode != null && cmdNode.isTextual()) {
-                    String cmd = cmdNode.asText();
-                    return switch (cmd) {
+                VkKeyboard.ButtonPayload parsed =
+                        MAPPER.readValue(trimmed, VkKeyboard.ButtonPayload.class);
+                if (parsed != null && parsed.cmd() != null) {
+                    return switch (parsed.cmd()) {
                         case "restart" -> "/restart";
                         case "quit" -> "/quit";
-                        default -> cmd;
+                        default -> parsed.cmd();
                     };
                 }
-            } catch (Exception ignored) {
+            } catch (JsonProcessingException ignored) {
                 // Если пришёл невалидный JSON, вернём исходный текст
             }
         }
         return payload;
     }
 
-    /**
-     * Читает поле {@code payload} из объекта сообщения VK.
-     * Пробуем через get() и path(), т.к. Jackson иногда ведёт себя иначе.
-     */
-    private static String readPayload(JsonNode message) {
-        JsonNode node = message.get("payload");
-        if (node == null || node.isMissingNode() || node.isNull()) {
-            node = message.path("payload");
-        }
+    private static String readPayload(JsonNode node) {
         if (node == null || node.isMissingNode() || node.isNull()) {
             return null;
         }
         return node.isObject() ? node.toString() : node.asText(null);
     }
+
+    private static VkObject parseObject(JsonNode object) {
+        if (!object.isObject()) {
+            return null;
+        }
+        try {
+            return MAPPER.treeToValue(object, VkObject.class);
+        } catch (JsonProcessingException e) {
+            return null;
+        }
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    private record VkObject(
+            VkMessage message,
+            String text,
+            @JsonProperty("peer_id") long peerId,
+            @JsonProperty("from_id") long fromId
+    ) {}
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    private record VkMessage(
+            String text,
+            JsonNode payload,
+            @JsonProperty("peer_id") long peerId,
+            @JsonProperty("from_id") long fromId
+    ) {}
 
     /**
      * Returns the payload of the event: the {@code object} field of the v3
