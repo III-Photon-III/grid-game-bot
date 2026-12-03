@@ -23,6 +23,16 @@ public final class Player {
         this.health = maxHealth;
     }
 
+    public static Player restore(Position position, int maxHealth, int health, int levelsCompleted) {
+        if (levelsCompleted < 0) {
+            throw new IllegalArgumentException("Количество пройденных уровней не может быть отрицательным");
+        }
+        Player player = new Player(position, maxHealth);
+        player.health = Math.min(maxHealth, health);
+        player.levelsCompleted = levelsCompleted;
+        return player;
+    }
+
     public Position getPosition() {
         return position;
     }
