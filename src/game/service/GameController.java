@@ -6,36 +6,70 @@ import java.util.Locale;
 
 public final class GameController {
 
+    /** Слушатель изменений прогресса для сохранения (без привязки к БД). */
+    public interface ProgressListener {
+        default void onProgressChanged(int levelsCompleted, int health) {}
+        default void onRunEnded() {}
+    }
+
     private enum State { RUNNING, QUIT, DEFEATED }
 
     private final Game game;
     private final GameView view;
+    private final ProgressListener listener;
 
     private State state = State.RUNNING;
     private String statusMessage;
 
     public GameController(Game game, GameView view) {
+        this(game, view, new ProgressListener() {});
+    }
+
+    public GameController(Game game, GameView view, ProgressListener listener) {
         this.game = game;
         this.view = view;
+        this.listener = listener != null ? listener : new ProgressListener() {};
     }
 
     public int run() {
-        view.printBanner();
+        return run(true);
+    }
+
+    public int runWithoutBanner() {
+        return run(false);
+    }
+
+    private int run(boolean showBanner) {
+        if (showBanner) {
+            view.printBanner();
+        }
 
         while (true) {
             while (state == State.RUNNING) {
                 view.render(game.getLevel(), game.getPlayer(), statusMessage);
+                int prevLevels = game.getPlayer().getLevelsCompleted();
+                int prevHealth = game.getPlayer().getHealth();
                 readCommand();
+                if (state == State.RUNNING) {
+                    Player p = game.getPlayer();
+                    if (p.getLevelsCompleted() != prevLevels || p.getHealth() != prevHealth) {
+                        listener.onProgressChanged(p.getLevelsCompleted(), p.getHealth());
+                    }
+                }
             }
 
             if (state == State.DEFEATED) {
+                listener.onRunEnded();
                 view.printDefeat(game.getPlayer());
                 if (offerRestart()) {
+                    Player p = game.getPlayer();
+                    listener.onProgressChanged(p.getLevelsCompleted(), p.getHealth());
                     continue;
                 }
                 return game.getPlayer().getLevelsCompleted();
             }
 
+            listener.onRunEnded();
             view.printExit(game.getPlayer());
             return game.getPlayer().getLevelsCompleted();
         }

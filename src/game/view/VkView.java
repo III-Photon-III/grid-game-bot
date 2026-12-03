@@ -256,7 +256,7 @@ public final class VkView implements GameView {
                   "inline": true,
                   "buttons": [
                     [{"action": {"type": "text", "payload": "{\\\"cmd\\\":\\\"restart\\\"}", "label": "Сыграть снова"}, "color": "primary"}],
-                    [{"action": {"type": "text", "payload": "{\"cmd\":\"quit\"}", "label": "Выйти"}, "color": "negative"}]
+                    [{"action": {"type": "text", "payload": "{\\\"cmd\\\":\\\"quit\\\"}", "label": "Выйти"}, "color": "negative"}]
                   ]
                 }
                 """;

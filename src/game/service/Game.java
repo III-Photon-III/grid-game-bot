@@ -14,6 +14,20 @@ public final class Game {
         startRun();
     }
 
+    private Game(Levels levels, Level level, Player player) {
+        this.levels = levels;
+        this.level = level;
+        this.player = player;
+        this.maxHealth = player.getMaxHealth();
+    }
+
+    public static Game restore(int levelsCompleted, int health, int maxHealth) {
+        Levels levels = Levels.fromCompleted(levelsCompleted);
+        Level level = levels.next();
+        Player player = Player.restore(level.getStart(), maxHealth, health, levelsCompleted);
+        return new Game(levels, level, player);
+    }
+
     public void startRun() {
         level = levels.next();
         player = new Player(level.getStart(), maxHealth);

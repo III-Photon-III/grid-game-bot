@@ -140,6 +140,15 @@ public final class Levels {
         this.random = random;
     }
 
+    /**
+     * Восстанавливает генератор уровней с этапа, соответствующего levelsCompleted
+     */
+    public static Levels fromCompleted(int levelsCompleted) {
+        Levels levels = new Levels();
+        levels.trainingIndex = Math.min(Math.max(0, levelsCompleted), levels.training.size());
+        return levels;
+    }
+
     /** Сбрасывает забег: обучающие уровни и выбор без повторов — заново. */
     public void restart() {
         trainingIndex = 0;
