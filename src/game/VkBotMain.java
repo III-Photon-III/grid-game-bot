@@ -1,6 +1,9 @@
 package game;
 
 import exceptions.VkApiException;
+import storage.InMemoryProgressRepository;
+import storage.PlayerProgressRepository;
+import storage.PostgresProgressRepository;
 import vk.BotConfig;
 import vk.SessionManager;
 import vk.VkClient;
@@ -44,8 +47,10 @@ public final class VkBotMain {
             return;
         }
 
+        PlayerProgressRepository repository = initRepository(config);
+
         VkClient client = new VkClient(token, groupId);
-        SessionManager sessionManager = new SessionManager(client);
+        SessionManager sessionManager = new SessionManager(client, repository);
         VkLongPollHandler longPollHandler = new VkLongPollHandler(client, sessionManager);
 
         try {
@@ -60,6 +65,19 @@ public final class VkBotMain {
             System.err.println("Сетевая ошибка VK: " + e.getMessage());
             System.exit(1);
         }
+    }
+
+    private static PlayerProgressRepository initRepository(BotConfig config) {
+        return PostgresProgressRepository.connectIfConfigured(config)
+                .<PlayerProgressRepository>map(repo -> {
+                    Runtime.getRuntime().addShutdownHook(new Thread(repo::close));
+                    System.out.println("Подключена база данных PostgreSQL.");
+                    return repo;
+                })
+                .orElseGet(() -> {
+                    System.out.println("Переменные БД не заданы — используется хранение прогресса в памяти.");
+                    return new InMemoryProgressRepository();
+                });
     }
 
     private static String explain(int errorCode) {
