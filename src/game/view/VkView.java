@@ -3,10 +3,17 @@ package view;
 import exceptions.VkApiException;
 import model.*;
 import vk.VkApi;
+import vk.VkKeyboard;
 
 import java.util.concurrent.BlockingQueue;
 
 public final class VkView implements GameView {
+    private static final String START_KEYBOARD =
+            VkKeyboard.loadResource("/vk/keyboards/start.json").toVkJson();
+    private static final String DIRECTION_KEYBOARD =
+            VkKeyboard.loadResource("/vk/keyboards/direction.json").toVkJson();
+    private static final String END_GAME_KEYBOARD =
+            VkKeyboard.loadResource("/vk/keyboards/end_game.json").toVkJson();
     private enum Tile {
         WALL("⬛"),
         FLOOR("⬜"),
@@ -62,18 +69,7 @@ public final class VkView implements GameView {
                 + Tile.PLAYER.symbol() + " — игрок, " + Tile.EXIT.symbol() + " — выход\n"
                 + "  " + Tile.MONSTER.symbol() + " — монстр, " + Tile.POTION.symbol() + " — зелье\n\n"
                 + "Нажмите кнопку ниже, чтобы начать…";
-        send(text, startKeyboard());
-    }
-
-    private String startKeyboard() {
-        return """
-                {
-                  "inline": true,
-                  "buttons": [
-                    [{"action": {"type": "text", "payload": "{\\\"cmd\\\":\\\"start\\\"}", "label": "Начать игру"}, "color": "primary"}]
-                  ]
-                }
-                """;
+        send(text, START_KEYBOARD);
     }
 
     @Override
@@ -108,7 +104,7 @@ public final class VkView implements GameView {
         if (statusMessage != null && !statusMessage.isEmpty()) {
             text.append("\n\n").append(statusMessage);
         }
-        send(text.toString(), directionKeyboard());
+        send(text.toString(), DIRECTION_KEYBOARD);
     }
 
     @Override
@@ -116,7 +112,7 @@ public final class VkView implements GameView {
         String text = "ВЫ ВЫШЛИ ИЗ ИГРЫ\n"
                 + "Пройдено уровней: " + player.getLevelsCompleted()
                 + "\n\n";
-        send(text, endGameKeyboard());
+        send(text, END_GAME_KEYBOARD);
     }
 
     @Override
@@ -126,7 +122,7 @@ public final class VkView implements GameView {
                 + Math.max(0, player.getHealth()) + " / " + player.getMaxHealth()
                 + "\nПройдено уровней: " + player.getLevelsCompleted()
                 + "\n\n/restart — сыграть ещё раз, /quit — выйти";
-        send(text, endGameKeyboard());
+        send(text, END_GAME_KEYBOARD);
     }
 
     @Override
@@ -231,34 +227,5 @@ public final class VkView implements GameView {
             }
             System.err.println("Failed to send VK message to peer " + peerId + ": " + detail);
         }
-    }
-
-    private String directionKeyboard() {
-        return """
-                {
-                  "inline": true,
-                  "buttons": [
-                    [{"action": {"type": "text", "payload": "{\\\"cmd\\\":\\\"w\\\"}", "label": "\u2B06 ВВЕРХ"}, "color": "primary"}],
-                    [
-                      {"action": {"type": "text", "payload": "{\\\"cmd\\\":\\\"a\\\"}", "label": "\u2B05 ВЛЕВО"}, "color": "secondary"},
-                      {"action": {"type": "text", "payload": "{\\\"cmd\\\":\\\"d\\\"}", "label": "ВПРАВО \u27A1"}, "color": "secondary"}
-                    ],
-                    [{"action": {"type": "text", "payload": "{\\\"cmd\\\":\\\"s\\\"}", "label": "\u2B07 ВНИЗ"}, "color": "primary"}],
-                    [{"action": {"type": "text", "payload": "{\\\"cmd\\\":\\\"q\\\"}", "label": "Выход"}, "color": "negative"}]
-                  ]
-                }
-                """;
-    }
-
-    private String endGameKeyboard() {
-        return """
-                {
-                  "inline": true,
-                  "buttons": [
-                    [{"action": {"type": "text", "payload": "{\\\"cmd\\\":\\\"restart\\\"}", "label": "Сыграть снова"}, "color": "primary"}],
-                    [{"action": {"type": "text", "payload": "{\\\"cmd\\\":\\\"quit\\\"}", "label": "Выйти"}, "color": "negative"}]
-                  ]
-                }
-                """;
     }
 }

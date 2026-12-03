@@ -1,0 +1,33 @@
+{
+  "inline": true,
+  "buttons": [
+    [
+      {
+        "action": { "type": "text", "payload": { "cmd": "w" }, "label": "⬆ ВВЕРХ" },
+        "color": "primary"
+      }
+    ],
+    [
+      {
+        "action": { "type": "text", "payload": { "cmd": "a" }, "label": "⬅ ВЛЕВО" },
+        "color": "secondary"
+      },
+      {
+        "action": { "type": "text", "payload": { "cmd": "d" }, "label": "ВПРАВО ➡" },
+        "color": "secondary"
+      }
+    ],
+    [
+      {
+        "action": { "type": "text", "payload": { "cmd": "s" }, "label": "⬇ ВНИЗ" },
+        "color": "primary"
+      }
+    ],
+    [
+      {
+        "action": { "type": "text", "payload": { "cmd": "q" }, "label": "Выход" },
+        "color": "negative"
+      }
+    ]
+  ]
+}

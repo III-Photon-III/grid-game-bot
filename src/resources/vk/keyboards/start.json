@@ -1,0 +1,15 @@
+{
+  "inline": true,
+  "buttons": [
+    [
+      {
+        "action": {
+          "type": "text",
+          "payload": { "cmd": "start" },
+          "label": "Начать игру"
+        },
+        "color": "primary"
+      }
+    ]
+  ]
+}

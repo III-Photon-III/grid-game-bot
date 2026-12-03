@@ -1,5 +1,8 @@
 package vk;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import exceptions.VkApiException;
@@ -229,9 +232,10 @@ public class VkClient implements VkApi {
 
         JsonNode error = root.get("error");
         if (error != null && !error.isNull()) {
-            int code = error.path("error_code").asInt(0);
-            String message = error.path("error_msg").asText("unknown error");
-            throw new VkApiException(code, "VK API error " + code + ": " + message + " | raw=" + payload);
+            ApiError apiError = treeToValue(error, ApiError.class, method);
+            String message = apiError.errorMsg() != null ? apiError.errorMsg() : "unknown error";
+            throw new VkApiException(apiError.errorCode(),
+                    "VK API error " + apiError.errorCode() + ": " + message + " | raw=" + payload);
         }
 
         JsonNode response = root.get("response");
@@ -247,14 +251,29 @@ public class VkClient implements VkApi {
         params.put("group_id", Long.toString(groupId));
 
         JsonNode response = call("groups.getLongPollServer", params);
-        String server = response.path("server").asText(null);
-        String key = response.path("key").asText(null);
-        String ts = response.path("ts").asText(null);
-        if (server == null || key == null || ts == null) {
+        LongPollCoords coords = treeToValue(response, LongPollCoords.class, "groups.getLongPollServer");
+        if (coords.server() == null || coords.key() == null || coords.ts() == null) {
             throw new VkApiException(0, "groups.getLongPollServer returned no server/key/ts");
         }
-        return new LongPollServer(server, key, ts);
+        return new LongPollServer(coords.server(), coords.key(), coords.ts());
     }
+
+    private <T> T treeToValue(JsonNode node, Class<T> type, String method) {
+        try {
+            return mapper.treeToValue(node, type);
+        } catch (JsonProcessingException e) {
+            throw new UncheckedIOException("Malformed JSON response from " + method, e);
+        }
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    private record ApiError(
+            @JsonProperty("error_code") int errorCode,
+            @JsonProperty("error_msg") String errorMsg
+    ) {}
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    private record LongPollCoords(String server, String key, String ts) {}
 
     /**
      * Performs one Long Poll request and returns the raw JSON payload
