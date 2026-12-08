@@ -19,12 +19,12 @@ class SessionManagerTest {
     }
 
     @Test
-    @DisplayName("handleMessage: создает сессию и отмечает сообщение прочитанным")
+    @DisplayName("handleMessage: создает сессию и отмечает первое сообщение прочитанным")
     void testHandleMessageCreatesSession() {
         manager.handleMessage(1001L, 1001L, "/help");
 
         assertEquals(1, manager.getActiveSessionsCount(), "Должна создаться 1 сессия");
-        assertEquals(1, client.markAsReadCount, "Должен быть вызван markAsRead");
+        assertEquals(1, client.markAsReadCount, "markAsRead должен вызываться при создании сессии");
         assertEquals(1001L, client.lastMarkedPeerId);
 
         // Отправляем команду завершения, чтобы освободить поток
@@ -32,13 +32,13 @@ class SessionManagerTest {
     }
 
     @Test
-    @DisplayName("handleMessage: повторное сообщение тому же peerId использует существующую сессию")
+    @DisplayName("handleMessage: повторное сообщение тому же peerId использует существующую сессию без лишнего markAsRead")
     void testHandleMessageReusesSession() {
         manager.handleMessage(2001L, 2001L, "w");
         manager.handleMessage(2001L, 2001L, "s");
 
         assertEquals(1, manager.getActiveSessionsCount(), "Количество сессий не должно увеличиться");
-        assertEquals(2, client.markAsReadCount);
+        assertEquals(1, client.markAsReadCount, "markAsRead не должен вызываться повторно на каждый ход");
 
         manager.handleMessage(2001L, 2001L, "q");
     }
@@ -98,6 +98,21 @@ class SessionManagerTest {
         @Override
         public void sendMessage(long peerId, String text) {
             // пустая реализация для тестов, чтобы не слать запросы
+        }
+
+        @Override
+        public void sendMessageWithKeyboard(long peerId, String text, String keyboard) {
+            // пустая реализация для тестов
+        }
+
+        @Override
+        public void sendMessageWithKeyboard(long peerId, String text, String keyboard, String attachment) {
+            // пустая реализация для тестов
+        }
+
+        @Override
+        public String uploadMessagesPhoto(long peerId, byte[] imageBytes) {
+            return "photo1_1";
         }
     }
 }

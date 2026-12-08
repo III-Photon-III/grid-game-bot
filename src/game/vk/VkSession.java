@@ -21,12 +21,16 @@ public final class VkSession {
 
     private final BlockingQueue<String> input = new LinkedBlockingQueue<>();
     private final Thread thread;
+    private final boolean waitingStartBanner;
 
     public VkSession(long peerId, VkApi api, Consumer<VkSession> onFinished) {
         this(peerId, api, new InMemoryProgressRepository(), onFinished);
     }
 
     public VkSession(long peerId, VkApi api, PlayerProgressRepository repository, Consumer<VkSession> onFinished) {
+        Optional<PlayerProgress> saved = repository.load(peerId);
+        this.waitingStartBanner = saved.isEmpty();
+
         this.thread = new Thread(() -> {
             try {
                 VkView view = new VkView(peerId, api, input);
@@ -42,7 +46,6 @@ public final class VkSession {
                     }
                 };
 
-                Optional<PlayerProgress> saved = repository.load(peerId);
                 if (saved.isPresent()) {
                     PlayerProgress p = saved.get();
                     Game game = Game.restore(p.levelsCompleted(), p.health(), Player.DEFAULT_MAX_HEALTH);
@@ -59,6 +62,10 @@ public final class VkSession {
         }, "game-peer-" + peerId);
         this.thread.setDaemon(true);
         this.thread.start();
+    }
+
+    public boolean isWaitingStartBanner() {
+        return waitingStartBanner;
     }
 
     public void offer(String text) {
