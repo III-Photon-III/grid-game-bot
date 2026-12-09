@@ -10,6 +10,10 @@ import okhttp3.FormBody;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
+import okhttp3.MediaType;
+import okhttp3.MultipartBody;
+import okhttp3.RequestBody;
+import okhttp3.Response;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -45,6 +49,9 @@ public class VkClient implements VkApi {
     private final ObjectMapper mapper;
 
     private int longPollVersion;
+
+    private final Object rateLock = new Object();
+    private long lastApiCallAtMs = 0;
 
     public VkClient(String token, long groupId) {
         this(token, groupId, LONG_POLL_VERSION);
@@ -94,11 +101,119 @@ public class VkClient implements VkApi {
      * @throws UncheckedIOException if the request fails
      */
     String execute(Request request) {
-        try {
-            return httpClient.newCall(request).execute().body().string();
+        try (Response response = httpClient.newCall(request).execute()) {
+            if (response.body() == null) {
+                throw new IOException("Empty HTTP response body");
+            }
+            String body = response.body().string();
+            if (!response.isSuccessful()) {
+                throw new IOException("HTTP " + response.code() + ": " + body);
+            }
+            return body;
         } catch (IOException e) {
             throw new UncheckedIOException("Network request failed: " + e.getMessage(), e);
         }
+    }
+
+    @Override
+    public String uploadMessagesPhoto(long peerId, byte[] imageBytes) {
+        int maxAttempts = 4;
+        RuntimeException lastError = null;
+
+        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+            try {
+                return uploadMessagesPhotoOnce(peerId, imageBytes);
+            } catch (UncheckedIOException e) {
+                lastError = e;
+            } catch (VkApiException e) {
+                lastError = e;
+                if (e.getErrorCode() != 0 && !isRetryableApiError(e)) {
+                    throw e;
+                }
+            }
+
+            if (attempt < maxAttempts) {
+                sleepQuietly(600L * attempt);
+            }
+        }
+        throw lastError;
+    }
+
+    private String uploadMessagesPhotoOnce(long peerId, byte[] imageBytes) {
+        // 1. Получаем URL сервера загрузки
+        Map<String, String> serverParams = new LinkedHashMap<>();
+        serverParams.put("peer_id", Long.toString(peerId));
+        JsonNode uploadServer = call("photos.getMessagesUploadServer", serverParams);
+        String uploadUrl = uploadServer.path("upload_url").asText(null);
+        if (uploadUrl == null || uploadUrl.isEmpty()) {
+            throw new VkApiException(0, "photos.getMessagesUploadServer returned no upload_url");
+        }
+
+        // 2. Отправляем картинку на upload_url
+        boolean isPng = imageBytes.length >= 2 && (imageBytes[0] & 0xFF) == 0x89 && imageBytes[1] == 0x50;
+        String fileName = isPng ? "map.png" : "map.jpg";
+        String mimeType = isPng ? "image/png" : "image/jpeg";
+
+        RequestBody fileBody = RequestBody.create(MediaType.parse(mimeType), imageBytes);
+        RequestBody multipart = new MultipartBody.Builder()
+                .setType(MultipartBody.FORM)
+                .addFormDataPart("photo", fileName, fileBody)
+                .build();
+
+        Request uploadRequest = new Request.Builder()
+                .url(uploadUrl)
+                .header("User-Agent", "grid-game-bot/1.0")
+                .post(multipart)
+                .build();
+
+        String uploadPayload = execute(uploadRequest);
+        JsonNode uploadJson;
+        try {
+            uploadJson = mapper.readTree(uploadPayload);
+        } catch (IOException e) {
+            throw new UncheckedIOException("Malformed upload response: " + uploadPayload, e);
+        }
+
+        String photo = uploadJson.path("photo").asText(null);
+        String server = uploadJson.path("server").asText(null);
+        String hash = uploadJson.path("hash").asText(null);
+        if (photo == null || photo.isEmpty() || "[]".equals(photo) || server == null || hash == null) {
+            throw new VkApiException(0, "Photo upload failed: " + uploadPayload);
+        }
+
+        // 3. Сохраняем фото и получаем attachment-строку
+        Map<String, String> saveParams = new LinkedHashMap<>();
+        saveParams.put("photo", photo);
+        saveParams.put("server", server);
+        saveParams.put("hash", hash);
+        JsonNode saved = call("photos.saveMessagesPhoto", saveParams);
+
+        JsonNode item = saved.isArray() && saved.size() > 0 ? saved.get(0) : saved;
+        long ownerId = item.path("owner_id").asLong(0);
+        long photoId = item.path("id").asLong(0);
+        if (ownerId == 0 || photoId == 0) {
+            throw new VkApiException(0, "photos.saveMessagesPhoto returned invalid object: " + saved);
+        }
+
+        String accessKey = item.path("access_key").asText("");
+        return accessKey.isEmpty()
+                ? "photo" + ownerId + "_" + photoId
+                : "photo" + ownerId + "_" + photoId + "_" + accessKey;
+    }
+
+    @Override
+    public void sendMessageWithKeyboard(long peerId, String text, String keyboard, String attachment) {
+        Map<String, String> params = new LinkedHashMap<>();
+        params.put("peer_id", Long.toString(peerId));
+        params.put("message", text);
+        params.put("random_id", Long.toString(ThreadLocalRandom.current().nextLong()));
+        if (keyboard != null && !keyboard.isEmpty()) {
+            params.put("keyboard", keyboard);
+        }
+        if (attachment != null && !attachment.isEmpty()) {
+            params.put("attachment", attachment);
+        }
+        call("messages.send", params);
     }
 
     /**
@@ -205,7 +320,7 @@ public class VkClient implements VkApi {
      *
      * @throws VkApiException when VK answers with an error object
      */
-    public JsonNode call(String method, Map<String, String> params) {
+    private JsonNode callOnce(String method, Map<String, String> params) {
         HttpUrl url = HttpUrl.parse(API_BASE + method).newBuilder()
                 .addQueryParameter("access_token", token)
                 .addQueryParameter("v", API_VERSION)
@@ -240,6 +355,49 @@ public class VkClient implements VkApi {
 
         JsonNode response = root.get("response");
         return response != null ? response : root;
+    }
+
+    public JsonNode call(String method, Map<String, String> params) {
+        int maxAttempts = 4;
+        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+            throttleApiCall();
+            try {
+                return callOnce(method, params);
+            } catch (VkApiException e) {
+                if (isRetryableApiError(e) && attempt < maxAttempts) {
+                    sleepQuietly(500L * attempt);
+                    continue;
+                }
+                throw e;
+            }
+        }
+        throw new IllegalStateException("Unreachable");
+    }
+
+    private void throttleApiCall() {
+        synchronized (rateLock) {
+            long now = System.currentTimeMillis();
+            long waitMs = (lastApiCallAtMs + 150L) - now;
+            if (waitMs > 0) {
+                sleepQuietly(waitMs);
+            }
+            lastApiCallAtMs = System.currentTimeMillis();
+        }
+    }
+
+    private static boolean isRetryableApiError(VkApiException e) {
+        return switch (e.getErrorCode()) {
+            case 1, 6, 9, 10 -> true;
+            default -> false;
+        };
+    }
+
+    private static void sleepQuietly(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /**

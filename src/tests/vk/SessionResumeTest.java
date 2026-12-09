@@ -17,6 +17,7 @@ class SessionResumeTest {
 
     private static final class RecordingVkClient extends VkClient {
         final List<String> sentTexts = new CopyOnWriteArrayList<>();
+        final List<String> sentAttachments = new CopyOnWriteArrayList<>();
         volatile CountDownLatch expectedMessages = new CountDownLatch(0);
 
         RecordingVkClient() {
@@ -32,6 +33,11 @@ class SessionResumeTest {
         public void markAsRead(long peerId) {}
 
         @Override
+        public String uploadMessagesPhoto(long peerId, byte[] imageBytes) {
+            return "photo1_1";
+        }
+
+        @Override
         public void sendMessage(long peerId, String text) {
             sentTexts.add(text);
             expectedMessages.countDown();
@@ -40,6 +46,15 @@ class SessionResumeTest {
         @Override
         public void sendMessageWithKeyboard(long peerId, String text, String keyboard) {
             sentTexts.add(text);
+            expectedMessages.countDown();
+        }
+
+        @Override
+        public void sendMessageWithKeyboard(long peerId, String text, String keyboard, String attachment) {
+            sentTexts.add(text);
+            if (attachment != null) {
+                sentAttachments.add(attachment);
+            }
             expectedMessages.countDown();
         }
     }
@@ -58,6 +73,7 @@ class SessionResumeTest {
 
         assertTrue(client.expectedMessages.await(3, TimeUnit.SECONDS));
         assertTrue(client.sentTexts.stream().noneMatch(t -> t.contains("Нажмите кнопку ниже, чтобы начать")));
+        assertFalse(client.sentAttachments.isEmpty(), "Карта должна отправляться с вложением-картинкой");
         assertEquals(new PlayerProgress(2, 3), repo.load(777L).orElseThrow());
 
         client.expectedMessages = new CountDownLatch(1);

@@ -8,6 +8,8 @@ import vk.VkKeyboard;
 import java.util.concurrent.BlockingQueue;
 
 public final class VkView implements GameView {
+    private String lastGrid;
+    private String lastAttachment;
     private static final String START_KEYBOARD =
             VkKeyboard.loadResource("/vk/keyboards/start.json").toVkJson();
     private static final String DIRECTION_KEYBOARD =
@@ -58,24 +60,29 @@ public final class VkView implements GameView {
     @Override
     public void printBanner() {
         String text = "ИГРА «ЛАБИРИНТ»\n\n"
-                + "Скользите по клеткам до ближайшего препятствия и находите выход " + Tile.EXIT.symbol() + ".\n"
-                + "Монстры " + Tile.MONSTER.symbol() + " отнимают здоровье, зелья " + Tile.POTION.symbol() + " лечат (не выше максимума).\n"
+                + "Скользите по лабиринту от препятствия к препятствию и доберитесь до выхода.\n"
+                + "Монстры отнимают здоровье, зелья лечат (не выше максимума).\n"
                 + "При нуле здоровья — поражение.\n\n"
-                + "Управление:\n"
-                + "  W — вверх, S — вниз, A — влево, D — вправо, Q — выход\n"
-                + "  /help — справка по командам\n\n"
-                + "Обозначения карты:\n"
-                + "  " + Tile.WALL.symbol() + " — стена, " + Tile.FLOOR.symbol() + " — свободная клетка, "
-                + Tile.PLAYER.symbol() + " — игрок, " + Tile.EXIT.symbol() + " — выход\n"
-                + "  " + Tile.MONSTER.symbol() + " — монстр, " + Tile.POTION.symbol() + " — зелье\n\n"
+                + "Обозначения на карте:\n"
+                + "  Синий рыцарь — вы (игрок)\n"
+                + "  Зелёный портал — выход с уровня\n"
+                + "  Фиолетовый монстр — враг (отнимает здоровье)\n"
+                + "  Красное зелье — восстановление здоровья\n"
+                + "  Тёмные каменные блоки — стены\n"
+                + "  Светлая плитка — свободный путь\n\n"
+                + "Управление: кнопки под картой или W / A / S / D, Q — выход, /help — справка.\n\n"
                 + "Нажмите кнопку ниже, чтобы начать…";
         send(text, START_KEYBOARD);
+        String firstInput = readLine();
+        if (firstInput != null && (firstInput.startsWith("/") || "q".equalsIgnoreCase(firstInput.trim()))) {
+            inputQueue.offer(firstInput);
+        }
     }
 
     @Override
     public void printHelp() {
         send("СПРАВКА И КОМАНДЫ\n\n"
-                + "Управление: W вверх, S вниз, A влево, D вправо, Q выход.\n\n"
+                + "Управление: кнопки под картой или W вверх, S вниз, A влево, D вправо, Q выход.\n\n"
                 + "Команды:\n"
                 + "  /help — эта справка\n"
                 + "  /restart — новый забег с нуля:\n"
@@ -85,11 +92,11 @@ public final class VkView implements GameView {
                 + "    (детерминированные лабиринты)\n"
                 + "  /quit — выйти из игры\n\n"
                 + "Правила:\n"
-                + "  Скользите до стены или выхода " + Tile.EXIT.symbol() + ".\n"
-                + "  " + Tile.MONSTER.symbol() + " — минус здоровье (монстр исчезает),\n"
-                + "  " + Tile.POTION.symbol() + " — плюс здоровье (не выше максимума).\n"
+                + "  Вы скользите до ближайшей стены или зелёного портала (выхода).\n"
+                + "  Фиолетовый монстр — минус здоровье (монстр исчезает).\n"
+                + "  Красное зелье — плюс здоровье (не выше максимума).\n"
                 + "  При 0 здоровья — поражение.\n\n"
-                + "Отправьте любое сообщение, чтобы вернуться в игру…");
+                + "Нажмите кнопку или отправьте любое сообщение, чтобы вернуться в игру…");
     }
 
     @Override
@@ -99,12 +106,37 @@ public final class VkView implements GameView {
                 .append(" | Пройдено: ").append(player.getLevelsCompleted())
                 .append(" | Здоровье: ").append(player.getHealth())
                 .append(" / ").append(player.getMaxHealth());
-        text.append("\n\n").append(grid(level, player));
-        text.append("\n\nW/A/S/D — движение, Q — выход, /help — команды");
         if (statusMessage != null && !statusMessage.isEmpty()) {
             text.append("\n\n").append(statusMessage);
         }
-        send(text.toString(), DIRECTION_KEYBOARD);
+
+        String attachment = getOrUploadMapAttachment(level, player);
+        if (attachment == null) {
+            // Fallback на старую эмодзи-сетку, если загрузка фото не сработала
+            text.append("\n\n").append(grid(level, player));
+        }
+
+        send(text.toString(), DIRECTION_KEYBOARD, attachment);
+    }
+
+    private String getOrUploadMapAttachment(Level level, Player player) {
+        String currentGrid = grid(level, player);
+        if (currentGrid.equals(lastGrid) && lastAttachment != null) {
+            return lastAttachment;
+        }
+        try {
+            byte[] png = MapImageRenderer.renderPng(level, player);
+            String uploaded = api.uploadMessagesPhoto(peerId, png);
+            if (uploaded != null && !uploaded.isEmpty()) {
+                lastGrid = currentGrid;
+                lastAttachment = uploaded;
+                return uploaded;
+            }
+        } catch (RuntimeException e) {
+            System.err.println("Failed to upload map image for peer " + peerId
+            + " (" + e.getClass().getSimpleName() + "): " + e.getMessage());
+        }
+        return null;
     }
 
     @Override
@@ -208,14 +240,19 @@ public final class VkView implements GameView {
     }
 
     private void send(String text) {
-        send(text, null);
+        send(text, null, null);
     }
 
     private void send(String text, String keyboard) {
-        System.out.println("DEBUG send to peer " + peerId + ": "
-                + text.substring(0, Math.min(text.length(), 80)));
+        send(text, keyboard, null);
+    }
+
+    private void send(String text, String keyboard, String attachment) {
+        System.out.println("DEBUG send to peer " + peerId + ": " + text.substring(0, Math.min(text.length(), 80)));
         try {
-            if (keyboard != null) {
+            if (attachment != null) {
+                api.sendMessageWithKeyboard(peerId, text, keyboard, attachment);
+            } else if (keyboard != null) {
                 api.sendMessageWithKeyboard(peerId, text, keyboard);
             } else {
                 api.sendMessage(peerId, text);

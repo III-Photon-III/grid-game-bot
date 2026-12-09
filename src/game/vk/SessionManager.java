@@ -34,10 +34,19 @@ public final class SessionManager {
             return;
         }
 
-        client.markAsRead(peerId);
-        VkSession session = sessions.computeIfAbsent(peerId,
-                id -> new VkSession(id, client, repository, s -> sessions.remove(id, s)));
-        session.offer(text);
+        boolean[] created = {false};
+        VkSession session = sessions.computeIfAbsent(peerId, id -> {
+            created[0] = true;
+            return new VkSession(id, client, repository, s -> sessions.remove(id, s));
+        });
+        if (created[0]) {
+            client.markAsRead(peerId);
+        }
+        // Для новой игры первое сообщение только запускает баннер;
+        // саму игру пользователь начнёт нажатием кнопки "Начать игру".
+        if (!created[0] || !session.isWaitingStartBanner()) {
+            session.offer(text);
+        }
     }
 
     public int getActiveSessionsCount() {
